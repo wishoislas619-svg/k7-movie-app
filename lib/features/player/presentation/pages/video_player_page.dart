@@ -45,6 +45,8 @@ import 'package:movie_app/features/cast/services/media_proxy_service.dart';
 import 'package:movie_app/shared/widgets/energy_flow_border.dart';
 import 'package:movie_app/shared/widgets/tv_focus_wrapper.dart';
 import '../../../addons/data/datasources/torrent_streaming_service.dart';
+import 'package:movie_app/core/services/tmdb_service.dart';
+import 'video_recommendations_page.dart';
 
 class SubtitleInfo {
   final String language;
@@ -125,6 +127,26 @@ class VideoPlayerPage extends ConsumerStatefulWidget {
   /// el player omite su propio gate de anuncio para no duplicarlo.
   final bool skipAd;
 
+  /// Título actual en TMDB (series inteligentes). Con [seasonNumber] y
+  /// [episodeNumber] permite calcular ANTERIOR/SIGUIENTE consultando TMDB
+  /// (sin catálogo) y abrir la página inteligente de ese capítulo.
+  final String? tmdbId;
+  final int? seasonNumber;
+  final int? episodeNumber;
+
+  /// Construye la página inteligente (tabs/enlaces) de un capítulo
+  /// `<temporada>:<episodio>` para los botones anterior/siguiente en modo
+  /// series inteligentes (la inyecta StreamListPage para evitar ciclos).
+  final Widget Function(int season, int episode)? smartEpisodePageBuilder;
+
+  /// Clave de historial explícita. En la tab K7MOVIE de la pantalla
+  /// inteligente el reproductor usa el UUID del catálogo en [mediaId] (para
+  /// opciones/cast), pero el progreso debe guardarse con el tmdbId y el
+  /// capítulo sintético `<tmdbId>:S:E` para que la pantalla inteligente lo
+  /// muestre (magenta/verde + último visto).
+  final String? historyMediaId;
+  final String? historyEpisodeId;
+
   const VideoPlayerPage({
     super.key,
     required this.movieName,
@@ -149,6 +171,12 @@ class VideoPlayerPage extends ConsumerStatefulWidget {
     this.headers,
     this.initialController,
     this.skipAd = false,
+    this.tmdbId,
+    this.seasonNumber,
+    this.episodeNumber,
+    this.smartEpisodePageBuilder,
+    this.historyMediaId,
+    this.historyEpisodeId,
   });
 
   final double? initialVolume;
@@ -312,6 +340,16 @@ List<SubtitleInfo> _internalSubtitles = [];
   Episode? _nextEpisode;
   Season? _nextSeason;
   Episode? _previousEpisode;
+
+  // Vecinos TMDB para series inteligentes (anterior/siguiente SIN catálogo).
+  ({int season, int episode})? _smartPrev;
+  ({int season, int episode})? _smartNext;
+
+  /// Claves reales usadas para el historial (permiten que la tab K7MOVIE de
+  /// la pantalla inteligente guarda el progreso con el tmdbId).
+  String get _historyMediaId => widget.historyMediaId ?? widget.mediaId;
+  String? get _historyEpisodeId =>
+      widget.historyEpisodeId ?? widget.episodeId;
   Season? _previousSeason;
   int _currentEpisodeIndex = -1;
   List<Season> _seriesSeasons = [];
@@ -849,8 +887,8 @@ if (widget.videoOptions.isNotEmpty) {
       ref
           .read(historyProvider.notifier)
           .saveProgress(
-            mediaId: widget.mediaId,
-            episodeId: widget.episodeId,
+            mediaId: _historyMediaId,
+            episodeId: _historyEpisodeId,
             mediaType: widget.mediaType,
             position: position,
             duration: duration,
@@ -937,9 +975,11 @@ if (widget.videoOptions.isNotEmpty) {
 
     try {
       final historyId =
-          (widget.episodeId != null && widget.episodeId!.isNotEmpty)
-          ? widget.episodeId!
-          : widget.mediaId;
+          (widget.historyEpisodeId != null && widget.historyEpisodeId!.isNotEmpty)
+          ? widget.historyEpisodeId!
+          : ((widget.episodeId != null && widget.episodeId!.isNotEmpty)
+              ? widget.episodeId!
+              : _historyMediaId);
 
       int lastPos = 0;
       if (widget.startPosition != null &&
@@ -2517,9 +2557,7 @@ if (widget.videoOptions.isNotEmpty) {
     }
 
     // --- AUTOPLAY LOGIC ---
-    if (!_isPushingNextEpisode &&
-        widget.mediaType == 'series' &&
-        _controller!.value.isInitialized) {
+    if (!_isPushingNextEpisode && _controller!.value.isInitialized) {
       final duration = _controller!.value.duration;
       final position = _controller!.value.position;
 
@@ -2533,24 +2571,58 @@ if (widget.videoOptions.isNotEmpty) {
         _isPushingNextEpisode = true;
         print('🕒 [AUTOPLAY] Ep. finalizado. Buscando siguiente paso...');
 
-        if (_nextEpisode != null) {
+        if (widget.mediaType == 'series' && _nextEpisode != null) {
           print('🕒 [AUTOPLAY] Iniciando: ${_nextEpisode!.name}');
           _playNextEpisode();
-        } else if (_seriesRecommendations.isNotEmpty) {
-          print(
-            '🕒 [AUTOPLAY] Final de serie. Cargando recomendación: ${_seriesRecommendations.first.name}',
-          );
-          final item = _seriesRecommendations.first;
-          _controller?.pause();
-          _saveProgress();
-
-          Navigator.pushReplacement(
-            context,
-            MaterialPageRoute(builder: (_) => SeriesDetailsPage(series: item)),
-          );
+        } else {
+          // Fin de película, o de serie sin siguiente capítulo: llevar al
+          // usuario a la página de RECOMENDADAS (TMDB) con botón al inicio.
+          _openFinishRecommendations();
         }
       }
     }
+  }
+
+  /// Al terminar el capítulo o la película: abre la página de recomendadas
+  /// (10 posters de TMDB) con botón "Volver al inicio".
+  Future<void> _openFinishRecommendations() async {
+    _controller?.pause();
+    await _saveProgress();
+    if (!mounted) return;
+    // Restaurar orientación y estado del sistema ANTES de navegar: el
+    // dispose() se salta esta limpieza cuando _isPushingNextEpisode=true,
+    // y la página de recomendadas debe seguir la orientación del dispositivo.
+    if (_initialBrightness != null) {
+      try {
+        ScreenBrightness().setScreenBrightness(_initialBrightness!);
+      } catch (_) {}
+    }
+    VolumeController.instance.showSystemUI = true;
+    VolumeController.instance.removeListener();
+    if (Platform.isAndroid) {
+      try {
+        _audioBoostChannel.invokeMethod('releaseBoost');
+      } catch (_) {}
+    }
+    WakelockPlus.disable();
+    SystemChrome.setPreferredOrientations([
+      DeviceOrientation.portraitUp,
+      DeviceOrientation.portraitDown,
+      DeviceOrientation.landscapeLeft,
+      DeviceOrientation.landscapeRight,
+    ]);
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    await Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(
+        builder: (_) => VideoRecommendationsPage(
+          titleName: widget.movieName.split(' - ').first,
+          tmdbId: widget.tmdbId ?? '',
+          isSeries: widget.mediaType == 'series',
+          posterUrl: widget.imagePath,
+        ),
+      ),
+    );
   }
 
   void _startHideTimer() {
@@ -4062,6 +4134,16 @@ if (widget.videoOptions.isNotEmpty) {
   }
 
   Future<void> _loadCreditsData() async {
+    // Series inteligentes: calcular anterior/siguiente por TMDB en paralelo
+    // (no depende del catálogo y funciona en modo addon y modo K7).
+    final smartNavFuture =
+        (widget.mediaType == 'series' &&
+                widget.tmdbId != null &&
+                widget.tmdbId!.isNotEmpty &&
+                widget.seasonNumber != null &&
+                widget.episodeNumber != null)
+            ? _loadSmartNeighbors()
+            : Future<void>.value();
     if (widget.mediaType == 'series' && widget.episodeId != null) {
       final repo = ref.read(seriesRepositoryProvider);
       final series = await repo.getSeriesById(widget.mediaId);
@@ -4155,7 +4237,88 @@ if (widget.videoOptions.isNotEmpty) {
     } else {
       CastService().setEpisodeNavigation();
     }
+    await smartNavFuture;
     if (mounted) setState(() {});
+  }
+
+  /// Calcula ANTERIOR/SIGUIENTE para series inteligentes consultando TMDB:
+  /// anterior = capítulo previo de la temporada (o último de la temporada
+  /// previa); siguiente = capítulo posterior (o primero de la siguiente).
+  /// Si es el capítulo 1 de la T1 no hay anterior, y en el último de la
+  /// última temporada no hay siguiente.
+  Future<void> _loadSmartNeighbors() async {
+    try {
+      final tmdbId = widget.tmdbId!;
+      final season = widget.seasonNumber!;
+      final episode = widget.episodeNumber!;
+      final seasons = await TmdbService.getSeriesSeasons(tmdbId);
+      final valid = seasons
+          .whereType<Map>()
+          .map((s) => (s['season_number'] as int?) ?? 0)
+          .where((n) => n > 0)
+          .toList()
+        ..sort();
+      if (valid.isEmpty) return;
+      final idx = valid.indexOf(season);
+      if (idx < 0) return;
+
+      // --- ANTERIOR ---
+      if (episode > 1) {
+        _smartPrev = (season: season, episode: episode - 1);
+      } else if (idx > 0) {
+        final prevSeason = valid[idx - 1];
+        final prevEps = await TmdbService.getSeriesEpisodes(tmdbId, prevSeason);
+        if (prevEps.isNotEmpty) {
+          _smartPrev = (
+            season: prevSeason,
+            episode: (prevEps.last['episodeNumber'] as int?) ?? prevEps.length,
+          );
+        }
+      }
+
+      // --- SIGUIENTE ---
+      final curEps = await TmdbService.getSeriesEpisodes(tmdbId, season);
+      final curCount =
+          curEps.isEmpty ? episode : ((curEps.last['episodeNumber'] as int?) ?? curEps.length);
+      if (episode < curCount) {
+        _smartNext = (season: season, episode: episode + 1);
+      } else if (idx < valid.length - 1) {
+        _smartNext = (season: valid[idx + 1], episode: 1);
+      }
+    } catch (e) {
+      print('⚠️ [SMART_NAV] Error calculando anterior/siguiente: $e');
+    }
+  }
+
+  /// Abre la página inteligente (tabs/enlaces) del capítulo destino.
+  Future<void> _openSmartEpisodePage(
+      ({int season, int episode}) target) async {
+    await _saveProgress();
+    final builder = widget.smartEpisodePageBuilder;
+    if (!mounted || builder == null) return;
+    await Navigator.of(context).pushReplacement(
+      MaterialPageRoute(
+        builder: (_) => builder(target.season, target.episode),
+      ),
+    );
+  }
+
+  void _goPreviousEpisode() {
+    if (_previousEpisode != null) {
+      _playPreviousEpisode();
+      return;
+    }
+    final prev = _smartPrev;
+    if (prev != null) _openSmartEpisodePage(prev);
+  }
+
+  void _goNextEpisode() {
+    if (_nextEpisode != null) {
+      _playNextEpisode();
+      return;
+    }
+    final next = _smartNext;
+    if (next != null) _openSmartEpisodePage(next);
   }
 
   void _playNextEpisode() async {
@@ -4532,10 +4695,14 @@ if (widget.videoOptions.isNotEmpty) {
           IconButton(
             icon: Icon(
               Icons.skip_previous,
-              color: _previousEpisode != null ? Colors.white : Colors.white24,
+              color: (_previousEpisode != null || _smartPrev != null)
+                  ? Colors.white
+                  : Colors.white24,
               size: 45,
             ),
-            onPressed: _previousEpisode != null ? _playPreviousEpisode : null,
+            onPressed: (_previousEpisode != null || _smartPrev != null)
+                ? _goPreviousEpisode
+                : null,
             tooltip: "Episodio anterior",
           ),
           const SizedBox(width: 30),
@@ -4554,10 +4721,14 @@ if (widget.videoOptions.isNotEmpty) {
           IconButton(
             icon: Icon(
               Icons.skip_next,
-              color: _nextEpisode != null ? Colors.white : Colors.white24,
+              color: (_nextEpisode != null || _smartNext != null)
+                  ? Colors.white
+                  : Colors.white24,
               size: 45,
             ),
-            onPressed: _nextEpisode != null ? _playNextEpisode : null,
+            onPressed: (_nextEpisode != null || _smartNext != null)
+                ? _goNextEpisode
+                : null,
             tooltip: "Siguiente episodio",
           ),
         ],

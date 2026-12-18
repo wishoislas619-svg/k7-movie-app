@@ -29,6 +29,21 @@ class SeriesRepositoryImpl implements SeriesRepository {
   }
 
   @override
+  Future<Series?> getSeriesByTmdbId(String tmdbId) async {
+    final db = await _sqliteService.database;
+    final maps = await db.query(
+      'series',
+      where: 'tmdbId = ?',
+      whereArgs: [tmdbId],
+      limit: 1,
+    );
+    if (maps.isNotEmpty) {
+      return Series.fromMap(maps.first);
+    }
+    return null;
+  }
+
+  @override
   Future<void> addSeries(Series series) async {
     final db = await _sqliteService.database;
     await db.insert(

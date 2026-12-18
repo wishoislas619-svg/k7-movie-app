@@ -6,6 +6,10 @@ import '../entities/series_option.dart';
 abstract class SeriesRepository {
   Future<List<Series>> getSeries();
   Future<Series?> getSeriesById(String id);
+
+  /// Busca en el catálogo la serie cuyo `tmdb_id` coincide (tab K7MOVIE).
+  Future<Series?> getSeriesByTmdbId(String tmdbId);
+
   Future<void> addSeries(Series series);
   Future<void> updateSeries(Series series);
   Future<void> deleteSeries(String id);

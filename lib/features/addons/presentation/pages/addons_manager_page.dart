@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/constants/app_constants.dart';
 import '../../../../shared/widgets/energy_flow_border.dart';
 import '../../domain/entities/addon.dart';
+import '../../data/datasources/torrentio_client.dart';
 import '../providers/addons_provider.dart';
 import 'addon_config_page.dart';
 
@@ -86,6 +87,9 @@ class _AddonsManagerPageState extends ConsumerState<AddonsManagerPage> {
       _error = null;
     });
     try {
+      // Verificar el enlace contra el servidor antes de instalarlo: si el
+      // token expiró o no es válido, Addon Latam responde con el motivo.
+      await TorrentioClient.checkManifest(url);
       await ref.read(addonsProvider.notifier).install(
             name: 'Addon Latam',
             manifestUrl: url,
@@ -97,7 +101,10 @@ class _AddonsManagerPageState extends ConsumerState<AddonsManagerPage> {
         _latamUrlController.clear();
       }
     } catch (e) {
-      setState(() => _error = 'Error al instalar: $e');
+      final msg = e.toString().replaceFirst('Exception: ', '');
+      setState(() => _error =
+          'Enlace no válido o expirado: $msg\n'
+          'Inicia sesión en Addon Latam y copia tu URL nueva.');
     } finally {
       if (mounted) setState(() => _installing = false);
     }
@@ -124,6 +131,11 @@ class _AddonsManagerPageState extends ConsumerState<AddonsManagerPage> {
       final name = _nameController.text.trim().isNotEmpty
           ? _nameController.text.trim()
           : defaultName;
+      // Valida el enlace antes de instalarlo cuando es Addon Latam.
+      if (trimmedUrl.contains('addonlatam') ||
+          trimmedUrl.contains('duckdns')) {
+        await TorrentioClient.checkManifest(trimmedUrl);
+      }
       await ref.read(addonsProvider.notifier).install(
             name: name,
             manifestUrl: manifestUrl.trim(),
@@ -136,7 +148,8 @@ class _AddonsManagerPageState extends ConsumerState<AddonsManagerPage> {
         _nameController.clear();
       }
     } catch (e) {
-      setState(() => _error = 'Error al instalar: $e');
+      final msg = e.toString().replaceFirst('Exception: ', '');
+      setState(() => _error = 'Error al instalar: $msg');
     } finally {
       if (mounted) setState(() => _installing = false);
     }

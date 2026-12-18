@@ -56,6 +56,18 @@ class MovieRepositorySupabaseImpl implements MovieRepository {
   }
 
   @override
+  Future<Movie?> getMovieByTmdbId(String tmdbId) async {
+    final data = await _client
+        .from('movies')
+        .select()
+        .eq('tmdb_id', tmdbId)
+        .limit(1);
+    final rows = data as List;
+    if (rows.isEmpty) return null;
+    return _fromRow(rows.first as Map<String, dynamic>);
+  }
+
+  @override
   Future<void> addMovie(Movie movie) async {
     final row = _toRow(movie);
     // Si el id ya es un UUID válido lo mantenemos, de lo contrario Supabase genera uno

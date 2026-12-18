@@ -71,6 +71,34 @@ class TorrentioClient {
     ];
   }
 
+  /// Verifica que el enlace sea un manifest de addon accesible ANTES de
+  /// instalarlo. Lanza una excepción con el mensaje del servidor si el
+  /// token expiró o el enlace no es válido (p. ej. Addon Latam responde
+  /// `{"err":"Acceso inválido..."}` con HTTP 403).
+  static Future<void> checkManifest(String manifestUrl) async {
+    final normalized = _normalize(manifestUrl);
+    final resp = await http
+        .get(Uri.parse(normalized), headers: {'accept': 'application/json'})
+        .timeout(const Duration(seconds: 20));
+    if (resp.statusCode != 200) {
+      String detail = '';
+      try {
+        final body = jsonDecode(resp.body);
+        if (body is Map && body['err'] != null) detail = '${body['err']}';
+      } catch (_) {}
+      throw Exception(
+          'HTTP ${resp.statusCode}${detail.isEmpty ? '' : ': $detail'}');
+    }
+    try {
+      final body = jsonDecode(resp.body);
+      if (body is! Map || body['id'] == null) {
+        throw const FormatException();
+      }
+    } catch (_) {
+      throw Exception('El enlace no es un manifest de addon válido.');
+    }
+  }
+
   static Future<List<TorrentStream>> fetchStreams({
     required String manifestUrl,
     required String type,

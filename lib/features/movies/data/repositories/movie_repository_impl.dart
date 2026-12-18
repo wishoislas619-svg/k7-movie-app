@@ -17,6 +17,19 @@ class MovieRepositorySqliteImpl implements MovieRepository {
   }
 
   @override
+  Future<Movie?> getMovieByTmdbId(String tmdbId) async {
+    final db = await _sqliteService.database;
+    final maps = await db.query(
+      'movies',
+      where: 'tmdbId = ?',
+      whereArgs: [tmdbId],
+      limit: 1,
+    );
+    if (maps.isEmpty) return null;
+    return MovieModel.fromMap(maps.first);
+  }
+
+  @override
   Future<void> addMovie(Movie movie) async {
     final db = await _sqliteService.database;
     final model = MovieModel(

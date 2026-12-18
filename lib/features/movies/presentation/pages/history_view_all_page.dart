@@ -2,7 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:movie_app/features/movies/presentation/providers/history_provider.dart';
 import 'package:movie_app/features/movies/domain/entities/watch_history.dart';
+import 'package:movie_app/features/movies/domain/entities/movie.dart';
+import 'package:movie_app/features/series/domain/entities/series.dart';
 import 'package:movie_app/features/movies/presentation/pages/movie_details_page.dart';
+import 'package:movie_app/features/addons/presentation/pages/stream_list_page.dart';
 import 'package:movie_app/providers.dart';
 import 'package:movie_app/features/series/presentation/pages/series_details_page.dart';
 import 'package:movie_app/features/series/presentation/providers/series_provider.dart';
@@ -55,8 +58,11 @@ class _HistoryViewAllPageState extends ConsumerState<HistoryViewAllPage> {
         data: (history) {
           final Map<String, WatchHistory> uniqueHistory = {};
           for (var item in history) {
-            if (!uniqueHistory.containsKey(item.mediaId)) {
-              uniqueHistory[item.mediaId] = item;
+            // Misma serie/película puede tener filas con tmdbId (pantalla
+            // inteligente) y con UUID del catálogo K7: se muestra una sola.
+            final key = '${item.mediaType}|${item.title}'.toLowerCase();
+            if (!uniqueHistory.containsKey(key)) {
+              uniqueHistory[key] = item;
             }
           }
 
@@ -99,39 +105,109 @@ class _HistoryViewAllPageState extends ConsumerState<HistoryViewAllPage> {
     );
   }
 
+  /// Resuelve el id numérico de TMDB del item de historial (los items smart
+  /// ya lo guardan en `mediaId`; los del catálogo K7 guardan un UUID).
+  Future<String?> _resolveTmdbId(WatchHistory item) async {
+    final mediaId = item.mediaId.trim();
+    if (mediaId.isEmpty) return null;
+    if (int.tryParse(mediaId) != null) return mediaId;
+
+    if (item.mediaType == 'series') {
+      for (final s in ref.read(seriesListProvider).value ?? <Series>[]) {
+        if (s.id == mediaId) {
+          final id = s.tmdbId?.trim();
+          if (id != null && id.isNotEmpty) return id;
+        }
+      }
+      try {
+        final series =
+            await ref.read(seriesRepositoryProvider).getSeriesById(mediaId);
+        final id = series?.tmdbId?.trim();
+        if (id != null && id.isNotEmpty) return id;
+      } catch (_) {}
+      return null;
+    }
+
+    for (final m in ref.read(moviesProvider).value ?? <Movie>[]) {
+      if (m.id == mediaId) {
+        final id = m.tmdbId?.trim();
+        if (id != null && id.isNotEmpty) return id;
+      }
+    }
+    return null;
+  }
+
+  /// Igual que en Continuar Viendo: el póster abre la pantalla de detalle
+  /// INTELIGENTE (conectada con el catálogo K7MOVIE), no el detalle original.
+  Future<void> _openDetails(WatchHistory item) async {
+    final tmdbId = await _resolveTmdbId(item);
+    if (!mounted) return;
+    if (tmdbId == null || tmdbId.isEmpty) {
+      _openLegacyDetails(item);
+      return;
+    }
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => StreamListPage(
+          movieName: item.title,
+          poster: item.imagePath,
+          tmdbId: tmdbId,
+          isSeries: item.mediaType == 'series',
+        ),
+      ),
+    );
+  }
+
+  void _openLegacyDetails(WatchHistory item) {
+    final startPos = Duration(milliseconds: item.lastPosition);
+    if (item.mediaType == 'movie') {
+      Movie? movie;
+      for (final m in ref.read(moviesProvider).value ?? <Movie>[]) {
+        if (m.id == item.mediaId) {
+          movie = m;
+          break;
+        }
+      }
+      if (movie == null) return;
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => MovieDetailsPage(
+            movie: movie!,
+            autoPlayVideoOptionId: item.videoOptionId,
+            autoPlayStartPosition: startPos,
+          ),
+        ),
+      );
+    } else {
+      Series? series;
+      for (final s in ref.read(seriesListProvider).value ?? <Series>[]) {
+        if (s.id == item.mediaId) {
+          series = s;
+          break;
+        }
+      }
+      if (series == null) return;
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => SeriesDetailsPage(
+            series: series!,
+            autoPlayEpisodeId: item.episodeId,
+            autoPlayVideoOptionId: item.videoOptionId,
+            autoPlayStartPosition: startPos,
+          ),
+        ),
+      );
+    }
+  }
+
   Widget _buildHistoryItem(WatchHistory item) {
     final progress = item.lastPosition / item.totalDuration;
 
     return GestureDetector(
-      onTap: () {
-        final startPos = Duration(milliseconds: item.lastPosition);
-        if (item.mediaType == 'movie') {
-          final movie = (ref.read(moviesProvider).value ?? []).firstWhere((m) => m.id == item.mediaId);
-          Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (_) => MovieDetailsPage(
-                movie: movie,
-                autoPlayVideoOptionId: item.videoOptionId,
-                autoPlayStartPosition: startPos,
-              ),
-            ),
-          );
-        } else {
-          final series = (ref.read(seriesListProvider).value ?? []).firstWhere((s) => s.id == item.mediaId);
-          Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (_) => SeriesDetailsPage(
-                series: series,
-                autoPlayEpisodeId: item.episodeId,
-                autoPlayVideoOptionId: item.videoOptionId,
-                autoPlayStartPosition: startPos,
-              ),
-            ),
-          );
-        }
-      },
+      onTap: () => _openDetails(item),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

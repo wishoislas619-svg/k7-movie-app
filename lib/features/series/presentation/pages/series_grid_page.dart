@@ -290,7 +290,7 @@ class _SeriesGridPageState extends ConsumerState<SeriesGridPage> {
             Navigator.push(
               context,
               MaterialPageRoute(
-                builder: (_) => const SmartSearchPage(),
+                builder: (_) => const SmartSearchPage(startOnSeriesTab: true),
               ),
             );
           },
@@ -491,7 +491,8 @@ class _SeriesGridPageState extends ConsumerState<SeriesGridPage> {
           Navigator.push(
             context,
             MaterialPageRoute(
-              builder: (_) => SmartSearchPage(initialQuery: series.name),
+              builder: (_) => SmartSearchPage(
+                  initialQuery: series.name, startOnSeriesTab: true),
             ),
           );
           return;
@@ -585,7 +586,8 @@ class _SeriesGridPageState extends ConsumerState<SeriesGridPage> {
                                       context,
                                       MaterialPageRoute(
                                         builder: (_) => SmartSearchPage(
-                                            initialQuery: series.name),
+                                            initialQuery: series.name,
+                                            startOnSeriesTab: true),
                                       ),
                                     );
                                     return;
@@ -631,6 +633,7 @@ class _SeriesGridPageState extends ConsumerState<SeriesGridPage> {
         MaterialPageRoute(
           builder: (_) => SmartSearchPage(
             initialQuery: s['name'] as String? ?? '',
+            startOnSeriesTab: true,
           ),
         ),
       );

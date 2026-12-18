@@ -494,6 +494,52 @@ class TmdbService {
     return [];
   }
 
+  /// Recomendaciones automáticas de TMDB para una película o serie.
+  /// Endpoint: `/movie/{id}/recommendations` o `/tv/{id}/recommendations`.
+  /// Devuelve hasta [limit] títulos con poster, nombre, año y rating.
+  static Future<List<Map<String, dynamic>>> getRecommendations(
+    String tmdbId,
+    bool isSeries, {
+    int limit = 10,
+  }) async {
+    if (tmdbId.isEmpty) return [];
+    try {
+      final uri = Uri.parse(
+        '$_baseUrl/${isSeries ? 'tv' : 'movie'}/$tmdbId/recommendations'
+        '?api_key=$_apiKey&language=es-MX&page=1',
+      );
+      final response = await http.get(uri);
+      if (response.statusCode == 200) {
+        final data = json.decode(response.body);
+        final results = data['results'] as List<dynamic>? ?? [];
+        return results
+            .whereType<Map<String, dynamic>>()
+            .where((m) =>
+                (m['poster_path'] as String?)?.isNotEmpty == true &&
+                m['id'] != null)
+            .take(limit)
+            .map<Map<String, dynamic>>((m) {
+          final date = (isSeries
+                  ? m['first_air_date']
+                  : m['release_date']) as String? ??
+              '';
+          final name = (isSeries ? m['name'] : m['title']) as String? ?? '';
+          return {
+            'id': m['id'].toString(),
+            'name': name,
+            'poster': 'https://image.tmdb.org/t/p/w500${m['poster_path']}',
+            'year': date.isEmpty ? '' : date.split('-').first,
+            'rating': (m['vote_average'] as num?)?.toDouble() ?? 0.0,
+            'isSeries': isSeries,
+          };
+        }).toList();
+      }
+    } catch (e) {
+      print('TMDB Recommendations Error: $e');
+    }
+    return [];
+  }
+
   static Future<Map<String, dynamic>?> getSeriesMetadata(String tmdbId) async {
     try {
       final response = await http.get(

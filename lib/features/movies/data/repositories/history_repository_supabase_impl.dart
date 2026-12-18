@@ -108,43 +108,53 @@ class HistoryRepositorySupabaseImpl implements HistoryRepository {
     if (_directUrlColumnMissing && directUrlForRow != null && (torrentHashForRow == null || torrentHashForRow.isEmpty)) {
       torrentHashForRow = 'direct:$directUrlForRow';
     }
-    final row = {
-      'user_id': userId,
-      'media_id': history.mediaId,
-      'episode_id': history.episodeId,
-      'media_type': history.mediaType,
-      'last_position': history.lastPosition,
-      'total_duration': history.totalDuration,
-      'updated_at': DateTime.now().toIso8601String(),
-      'title': history.title,
-      'image_path': history.imagePath,
-      'subtitle': history.subtitle,
-      'video_option_id': history.videoOptionId,
-      'last_cast_was_cast': history.lastCastWasCast,
-      'cast_device_name': history.castDeviceName,
-      'torrent_info_hash': torrentHashForRow,
-      'torrent_file_idx': history.torrentFileIdx,
-      if (!_directUrlColumnMissing) 'direct_url': directUrlForRow,
-    };
+
+    final isEpisode =
+        history.episodeId != null && history.episodeId!.isNotEmpty;
+
+    Map<String, dynamic> buildRow({required bool includeDirectUrl}) => {
+          'user_id': userId,
+          'media_id': history.mediaId,
+          'episode_id': history.episodeId,
+          'media_type': history.mediaType,
+          'last_position': history.lastPosition,
+          'total_duration': history.totalDuration,
+          'updated_at': DateTime.now().toIso8601String(),
+          'title': history.title,
+          'image_path': history.imagePath,
+          'subtitle': history.subtitle,
+          'video_option_id': history.videoOptionId,
+          'last_cast_was_cast': history.lastCastWasCast,
+          'cast_device_name': history.castDeviceName,
+          'torrent_info_hash': torrentHashForRow,
+          'torrent_file_idx': history.torrentFileIdx,
+          if (includeDirectUrl) 'direct_url': directUrlForRow,
+        };
 
     try {
       print(
-        '--- [HISTORIAL] Intentando guardar progreso para ${history.title} pos: ${history.lastPosition} ---',
+        '--- [HISTORIAL] Guardando progreso de ${history.title} '
+        '(${isEpisode ? 'episodio ${history.episodeId}' : 'título'}) '
+        'pos: ${history.lastPosition} ---',
       );
-      await _client
-          .from('user_watch_history')
-          .upsert(row, onConflict: 'user_id, media_id');
+      // Un registro por capítulo: la clave incluye episode_id. Antes se
+      // hacía upsert solo por (user_id, media_id) y todos los capítulos de
+      // una serie compartían/sobrescribían el mismo progreso.
+      await _client.from('user_watch_history').upsert(
+            buildRow(includeDirectUrl: !_directUrlColumnMissing),
+            onConflict: 'user_id, media_id, episode_id',
+          );
       print('--- [HISTORIAL] Guardado con éxito en Supabase ---');
     } catch (e) {
       // Fallback si la columna direct_url aún no existe en Supabase (migración pendiente)
       if (e.toString().contains('direct_url')) {
         _directUrlColumnMissing = true;
-        print('--- [HISTORIAL] direct_url no existe en Supabase, reintentando sin él (futuras escrituras sin direct_url): $e ---');
-        row.remove('direct_url');
+        print('--- [HISTORIAL] direct_url no existe en Supabase, reintentando sin él: $e ---');
         try {
-          await _client
-              .from('user_watch_history')
-              .upsert(row, onConflict: 'user_id, media_id');
+          await _client.from('user_watch_history').upsert(
+                buildRow(includeDirectUrl: false),
+                onConflict: 'user_id, media_id, episode_id',
+              );
           print('--- [HISTORIAL] Guardado sin direct_url con éxito ---');
         } catch (e2) {
           print('--- [HISTORIAL] ERROR al guardar sin direct_url: $e2 ---');
@@ -160,11 +170,13 @@ class HistoryRepositorySupabaseImpl implements HistoryRepository {
     final userId = _client.auth.currentUser?.id;
     if (userId == null) return;
 
+    // Borra SOLO la fila seleccionada: antes se borraba por media_id y al
+    // eliminar un capítulo se perdía el progreso de toda la serie.
     await _client
         .from('user_watch_history')
         .delete()
         .eq('user_id', userId)
-        .eq('media_id', id);
+        .eq('id', id);
   }
 
   @override

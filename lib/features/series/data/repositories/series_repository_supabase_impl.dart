@@ -124,6 +124,18 @@ class SeriesRepositorySupabaseImpl implements SeriesRepository {
   }
 
   @override
+  Future<Series?> getSeriesByTmdbId(String tmdbId) async {
+    final data = await _client
+        .from('series')
+        .select()
+        .eq('tmdb_id', tmdbId)
+        .limit(1);
+    final rows = data as List;
+    if (rows.isEmpty) return null;
+    return _seriesFromRow(rows.first as Map<String, dynamic>);
+  }
+
+  @override
   Future<void> addSeries(Series series) async {
     final row = _seriesToRow(series);
     if (series.id.isNotEmpty && series.id.length == 36) row['id'] = series.id;

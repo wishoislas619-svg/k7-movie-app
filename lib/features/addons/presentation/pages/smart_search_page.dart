@@ -8,10 +8,14 @@ import '../../../addons/presentation/pages/stream_list_page.dart';
 import '../../../../shared/widgets/tv_focus_wrapper.dart';
 
 class SmartSearchPage extends ConsumerStatefulWidget {
-  const SmartSearchPage({super.key, this.initialQuery});
+  const SmartSearchPage({super.key, this.initialQuery, this.startOnSeriesTab = false});
 
   /// Búsqueda con la que arranca (p. ej. desde un póster en modo lite).
   final String? initialQuery;
+
+  /// Abre directamente la tab de SERIES (p. ej. buscador invocado desde la
+  /// pantalla de series, para que el usuario no tenga que cambiar de tab).
+  final bool startOnSeriesTab;
 
   @override
   ConsumerState<SmartSearchPage> createState() => _SmartSearchPageState();
@@ -32,7 +36,11 @@ class _SmartSearchPageState extends ConsumerState<SmartSearchPage>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this);
+    _tabController = TabController(
+      length: 2,
+      vsync: this,
+      initialIndex: widget.startOnSeriesTab ? 1 : 0,
+    );
     _loadHistory();
     // Arranque con búsqueda precargada (modo lite desde pósters).
     final q = widget.initialQuery?.trim() ?? '';

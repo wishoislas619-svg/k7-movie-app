@@ -316,10 +316,17 @@ class _MovieGridPageState extends ConsumerState<MovieGridPage>
                                         final Map<String, WatchHistory>
                                         uniqueHistory = {};
                                         for (var item in history) {
+                                          // Clave por título+tipo: la misma
+                                          // serie puede tener filas con el
+                                          // tmdbId (pantalla inteligente) y
+                                          // con el UUID del catálogo K7.
+                                          final key =
+                                              '${item.mediaType}|${item.title}'
+                                                  .toLowerCase();
                                           if (!uniqueHistory.containsKey(
-                                            item.mediaId,
+                                            key,
                                           )) {
-                                            uniqueHistory[item.mediaId] = item;
+                                            uniqueHistory[key] = item;
                                           }
                                         }
 
@@ -1559,9 +1566,7 @@ class _MovieGridPageState extends ConsumerState<MovieGridPage>
                     icon: Icons.details,
                     iconColor: const Color(0xFFFFD54F),
                     title: 'Ver Detalle',
-                    subtitle: (_isTorrentHistoryItem(item) || _isDirectHttpHistoryItem(item))
-                        ? 'Abrir pantalla de enlaces'
-                        : 'Abrir pantalla de detalles',
+                    subtitle: 'Abrir pantalla inteligente (enlaces K7)',
                     onTap: () {
                       Navigator.pop(ctx);
                       _goToDetails(context, item);
@@ -1772,22 +1777,82 @@ class _MovieGridPageState extends ConsumerState<MovieGridPage>
     });
   }
 
-  void _goToDetails(BuildContext context, WatchHistory item) {
-    if (_isTorrentHistoryItem(item) || _isDirectHttpHistoryItem(item)) {
-      Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (_) => StreamListPage(
-            movieName: item.title,
-            poster: item.imagePath,
-            tmdbId: item.mediaId,
-            isSeries: item.mediaType == 'series',
-          ),
-        ),
-      );
+  /// Abre SIEMPRE la pantalla de detalle INTELIGENTE (`StreamListPage`), que
+  /// además de Torrentio/Latam ya está conectada con el catálogo K7MOVIE.
+  /// El "Ver Detalle" de Continuar Viendo ya no abre el detalle original
+  /// porque ahí no aparecen los enlaces inteligentes.
+  Future<void> _goToDetails(BuildContext context, WatchHistory item) async {
+    final tmdbId = await _resolveHistoryTmdbId(item);
+    if (!context.mounted) return;
+    if (tmdbId == null || tmdbId.isEmpty) {
+      // Sin id de TMDB no existe página inteligente posible (la página
+      // inteligente necesita tmdbId): se conserva el detalle original.
+      _goToLegacyDetails(context, item);
       return;
     }
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => StreamListPage(
+          movieName: item.title,
+          poster: item.imagePath,
+          tmdbId: tmdbId,
+          isSeries: item.mediaType == 'series',
+        ),
+      ),
+    );
+  }
 
+  /// Resuelve el id numérico de TMDB de un item de Continuar Viendo.
+  /// Los items del buscador inteligente (y los de torrent/HTTP directo) ya
+  /// guardan el id de TMDB en `mediaId`; los del catálogo K7 guardan un UUID,
+  /// así que se busca la película/serie y se usa su campo `tmdbId`.
+  Future<String?> _resolveHistoryTmdbId(WatchHistory item) async {
+    final mediaId = item.mediaId.trim();
+    if (mediaId.isEmpty) return null;
+    if (int.tryParse(mediaId) != null) return mediaId;
+
+    if (item.mediaType == 'series') {
+      for (final s in ref.read(seriesListProvider).value ?? <Series>[]) {
+        if (s.id == mediaId) {
+          final id = s.tmdbId?.trim();
+          if (id != null && id.isNotEmpty) return id;
+        }
+      }
+      try {
+        final series =
+            await ref.read(seriesRepositoryProvider).getSeriesById(mediaId);
+        final id = series?.tmdbId?.trim();
+        if (id != null && id.isNotEmpty) return id;
+      } catch (e) {
+        print('⚠️ [HISTORY] tmdbId no resuelto para la serie $mediaId: $e');
+      }
+      return null;
+    }
+
+    for (final m in ref.read(moviesProvider).value ?? <Movie>[]) {
+      if (m.id == mediaId) {
+        final id = m.tmdbId?.trim();
+        if (id != null && id.isNotEmpty) return id;
+      }
+    }
+    try {
+      final movies = await ref.read(movieRepositoryProvider).getMovies();
+      for (final m in movies) {
+        if (m.id == mediaId) {
+          final id = m.tmdbId?.trim();
+          if (id != null && id.isNotEmpty) return id;
+        }
+      }
+    } catch (e) {
+      print('⚠️ [HISTORY] tmdbId no resuelto para la película $mediaId: $e');
+    }
+    return null;
+  }
+
+  /// Detalle original del catálogo (solo como último recurso cuando el item
+  /// de historial no tiene tmdbId asociado).
+  void _goToLegacyDetails(BuildContext context, WatchHistory item) {
     if (item.mediaType == 'movie') {
       final movie = (ref.read(moviesProvider).value ?? []).firstWhere(
         (m) => m.id == item.mediaId,

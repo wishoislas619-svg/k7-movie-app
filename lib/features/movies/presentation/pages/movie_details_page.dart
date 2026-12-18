@@ -126,6 +126,7 @@ class _MovieDetailsPageState extends ConsumerState<MovieDetailsPage> {
           startPosition: startPos,
           creditsStartTime: widget.movie.creditsStartTime,
           extractionAlgorithm: option.extractionAlgorithm,
+          tmdbId: widget.movie.tmdbId,
         ),
       ),
     );

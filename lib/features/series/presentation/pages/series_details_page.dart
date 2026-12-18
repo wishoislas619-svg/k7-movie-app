@@ -282,6 +282,7 @@ class _SeriesDetailsPageState extends ConsumerState<SeriesDetailsPage> {
           episodeId: targetEp?.id ?? "",
           mediaType: 'series',
           imagePath: widget.series.imagePath,
+          tmdbId: widget.series.tmdbId,
           subtitleLabel:
               'S${targetSeason?.seasonNumber ?? 1} E${targetEp?.episodeNumber ?? ""}: ${targetEp?.name ?? ""}',
           startPosition: widget.autoPlayStartPosition,
@@ -331,6 +332,7 @@ class _SeriesDetailsPageState extends ConsumerState<SeriesDetailsPage> {
           episodeId: episode.id,
           mediaType: 'series',
           imagePath: widget.series.imagePath,
+          tmdbId: widget.series.tmdbId,
           subtitleLabel:
               'S${_selectedSeason?.seasonNumber ?? 1} E${episode.episodeNumber}: ${episode.name}',
           startPosition: widget.autoPlayStartPosition,
